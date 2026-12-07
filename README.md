@@ -6,7 +6,9 @@
 
 ![Version](https://img.shields.io/badge/version-v0.2.12-39cda3) ![Rust](https://img.shields.io/badge/rust-1.100.1%20GNU-e8b768) ![Frontend](https://img.shields.io/badge/frontend-React%2018%20%2B%20TS-67cbd8) ![Graph](https://img.shields.io/badge/graph-Cytoscape%20%2B%20Petgraph-a78bfa) ![License](https://img.shields.io/badge/license-MIT-2fd39a)
 
-[Install](#installation) · [Usage](#usage-guide) · [How It Works](#how-devlens-works) · [Accuracy](#static-analysis--accuracy) · [Security](#security-and-privacy) · [Tests](#testing-and-quality) · [Releases](https://github.com/byt3sh4d0w/DevLens/releases)
+[Install](#installation) · [Usage](#usage-guide) · [Gallery](#visual-product-gallery) · [How It Works](#how-devlens-works) · [Accuracy](#static-analysis--accuracy) · [Security](#security-and-privacy) · [Tests](#testing-and-quality) · [Releases](https://github.com/byt3sh4d0w/DevLens/releases)
+
+<img src="docs/assets/overview.png" alt="DevLens v0.2.12 Repository Overview showing 28 files, 37 resolved links, 8-category Analysis Coverage, and File Inspector" width="880">
 
 </div>
 
@@ -63,6 +65,16 @@ DevLens helps engineers understand unfamiliar repositories quickly and safely. P
 - **Context-Aware Security Findings:** Tags findings with AST/file context (`executable_code`, `comment`, `docstring`, `test_fixture`, `example_file`, `generated_file`) and confidence (`high`/`medium`/`low`), filters `eval`/`exec` to AST call expressions, and **always redacts** secret values.
 
 </details>
+
+---
+
+## Visual Product Gallery
+
+| | |
+|---|---|
+| <img src="docs/assets/overview.png" alt="DevLens Repository Overview with 8-category Analysis Coverage and Import Evidence" width="430"><br>**Repository Overview & Import Evidence** | <img src="docs/assets/graph.png" alt="DevLens Interactive Graph with circular file nodes, compound module groups, Explorer and File Inspector" width="430"><br>**Interactive Graph (`Files` + `Smart` mode)** |
+| <img src="docs/assets/architecture.png" alt="DevLens Architecture view with dependency-derived layers and SVG arrow map" width="430"><br>**Architecture Layer Map** | <img src="docs/assets/treemap.png" alt="DevLens Proportional Treemap sized by source lines" width="430"><br>**Proportional Treemap** |
+| <img src="docs/assets/matrix.png" alt="DevLens Dependency Matrix with module heat-map cells and evidence inspector" width="430"><br>**Dependency Matrix** | |
 
 ---
 
