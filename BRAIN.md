@@ -1,0 +1,39 @@
+# Project state
+
+Current release: 0.1.0 source preview. The core parser, graph, heuristic security rules, local API and frontend are written but not compiled together. Three JavaScript utility tests pass. Rust toolchain and package access are missing in the creation environment. Next action: local compilation, dependency lockfiles, formatting and adversarial ingestion tests. Refer to README and docs/QA for limitations; no production certification is claimed.
+
+## v0.2
+UI and partial Rust resolver upgraded; see docs/UPGRADE-0.2.md. Seven JS tests passed; Rust and full frontend build pending.
+
+## v0.2.1
+Explicit Cargo package map type fixes reported E0282. Vite 8.4.1 pinned based on user's audit recommendation; graph-engine chunk configured. Seven dependency-free JS tests pass; new build, security audit and Rust compilation pending local verification. See docs/PATCH-0.2.1.md.
+
+## v0.2.2
+Fixed grid auto-placement when sidebars were hidden by assigning named areas and placing navigation in a permanent separate row. Added independent toggles, expand/restore, narrow-screen behavior, five UI palettes, graph color modes and radial layout, centered zoom, resize/fit and clearer graph legends. Backend logic and dependencies unchanged. Nine dependency-free JS tests and TSX syntax parse pass; Chromium layout fixture passed across six viewport widths. Full React/Vite, live Cytoscape and Windows build not verified here; npm registry DNS unavailable and Cargo absent. See docs/PATCH-0.2.2.md.
+
+## v0.2.3 — Clean code and circular file nodes
+
+Restores circular file nodes with a dedicated `node.file` style in `apps/web/src/main.tsx`. Preserves rectangular groups and existing theme and panel controls. Source formatting and comments improved; see [release notes](docs/PATCH-0.2.3.md).
+
+## v0.2.4 — Clone reliability
+
+Git clone timeout defaults to 600 seconds. Set `DEVLENS_CLONE_TIMEOUT_SECS` to 30–3600 seconds before launching the API. Invalid values use the default. Shallow single-branch cloning remains checkout-free; local stderr diagnostics are bounded and the direct Git child is killed on timeout. The UI shows elapsed analysis time. Large repositories may still require local analysis. See [patch notes](docs/PATCH-0.2.4.md).
+
+## v0.2.5 — Smart graph
+
+Presentation-only edge aggregation and filtering; original analysis and report exports preserved. 17 Node tests passed; full build and live interaction pending. See docs/PATCH-0.2.5.md.
+
+## v0.2.7
+
+Four connection modes, deterministic cluster packing, thin edges, immediate file-level Focus. Live GUI verification pending.
+
+## v0.2.9
+
+Dedicated architecture, treemap and matrix pages implemented in `IntelligenceViews.tsx`; pure algorithms in `intelligence.mjs`. Full build and browser verification pending.
+
+
+## v0.2.10
+Expanded graph: Aligned and Random (force-directed, click again to reshuffle), selection previews for files/modules/arrows, and More details to restore the full inspector.
+
+## v0.2.11 — Phase 1 engineering fixes and dependency health
+Removed unused `tower-http` `limit` feature, replaced `core.hooksPath=/dev/null` with an isolated empty hooks directory inside the temporary workspace, formatted all Rust code (`cargo fmt --all`), fixed `tests::graph_and_parser` temp workspace handling with `tempfile::TempDir` and a writable fallback, removed `any` types in `ArchitectureView`, tightened CI gates, and updated docs/lockfiles.
