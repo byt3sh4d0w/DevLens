@@ -121,6 +121,16 @@ pub struct Edge {
     pub to: String,
 }
 
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct AnalysisTimings {
+    pub manifest_ms: u64,
+    pub ast_parse_ms: u64,
+    pub security_ms: u64,
+    pub import_resolve_ms: u64,
+    pub graph_ms: u64,
+    pub total_ms: u64,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Report {
     pub files: Vec<FileReport>,
@@ -138,4 +148,6 @@ pub struct Report {
     pub import_summary: ImportSummary,
     #[serde(default)]
     pub import_evidence: Vec<ImportEvidence>,
+    #[serde(default)]
+    pub timings: AnalysisTimings,
 }

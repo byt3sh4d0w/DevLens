@@ -1035,7 +1035,7 @@ function App() {
                     </div>}
                 </aside>
             </main>
-            {!expanded && <footer>DevLens v0.2.12 · Static analysis preview <span>{report ? `${num(report.unresolved_imports)} unresolved import statements` : 'Ready'} · Local session</span></footer>}
+            {!expanded && <footer>DevLens v0.2.13 · Static analysis preview <span>{report ? `${num(report.unresolved_imports)} unresolved import statements` : 'Ready'} · Local session</span></footer>}
         </>;
 }
 createRoot(document.getElementById('root')!).render(<App />);

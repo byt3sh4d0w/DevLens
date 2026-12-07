@@ -20,3 +20,10 @@ jobs:
       - run: npm --prefix apps/web audit --audit-level=moderate
       - run: npm --prefix apps/web test
       - run: npm --prefix apps/web run build
+      - name: Verify doctor script (Unix)
+        if: runner.os != 'Windows'
+        run: bash ./scripts/doctor.sh
+      - name: Verify doctor script (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: ./scripts/doctor.ps1

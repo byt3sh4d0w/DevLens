@@ -2,6 +2,17 @@
 
 All notable changes to DevLens are documented in this file.
 
+## [0.2.13] - 2026-12-07
+
+### Added & Fixed
+- **DL-014 (Git Batch Extraction):** Replaced per-file `git cat-file blob` spawning with persistent `git cat-file --batch` streaming in `crates/devlens-api/src/git.rs`, bounding extraction to 2 Git subprocesses per clone while enforcing per-file (`1 MiB`), aggregate (`64 MiB`), and file-count (`5,000`) limits before allocation.
+- **DL-003 (Subprocess-Tree Isolation):** Added `ManagedProcessGroup` using race-free `CREATE_SUSPENDED` + Windows Job Objects (`JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`) on Windows and process groups (`setpgid`/`killpg`) on Unix so child trees (including `git-remote-https.exe`) terminate cleanly on timeout, error, or cancellation.
+- **DL-004 (Hardened GitHub URL Validation):** Added `parse_github_url()` with `OnceLock<Regex>`, supporting `.git` suffixes and canonicalizing to `https://github.com/<owner>/<repo>.git` while rejecting embedded credentials, queries, fragments, ports, traversal, percent-encoding, backslashes, and leading `-`.
+- **DL-005 (Local API Security & Integration Tests):** Added `Sec-Fetch-Site` (`same-origin` / `none`) validation in `authorize()`, documented the local-process trust boundary in `SECURITY.md`, and added `tower::ServiceExt::oneshot` HTTP integration tests.
+- **DL-015 & Section 8 (Performance & Stage Timings):** Added `OnceLock<Regex>` for `SECRET_RE` and `GITHUB_URL_RE`, plus `AnalysisTimings` (`manifest_ms`, `ast_parse_ms`, `security_ms`, `import_resolve_ms`, `graph_ms`, `total_ms`) on `Report` and backend clone/enumeration/extraction timing logs.
+- **DL-020 (Architecture Arrow Label Fix):** Moved click/keyboard selection to `<g className="archmap-arrow">` in `apps/web/src/IntelligenceViews.tsx` with `pointer-events: all` on `.archmap-arrow text` so clicking either the arrow path or its dependency count selects the relationship.
+- **Security Dependency Patch:** Updated `serde_json` (`1.0.154 -> 1.0.157`) resolving `RUSTSEC-2026-0649` and `RUSTSEC-2026-0650` (`cargo-deny 0.22.3` verified `advisories ok, bans ok, sources ok`).
+
 ## [Unreleased — Repository Readiness on `main` (post-`v0.2.12` tag)]
 
 ### Added & Improved

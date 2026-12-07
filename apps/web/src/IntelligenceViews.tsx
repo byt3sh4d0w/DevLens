@@ -96,8 +96,21 @@ export function ArchitectureView({ files, edges, colors, explore, choose }: Prop
                         </g>)}
                         {architectureDiagram.arrows.map(arrow => {
                             const isActive = shownPair?.from === arrow.from && shownPair?.to === arrow.to;
-                            return <g key={`arrow-${arrow.from}-${arrow.to}`} className={`archmap-arrow ${isActive ? 'active' : ''}`}>
-                                <path d={`M ${arrow.x1} ${arrow.y1} C ${arrow.x1} ${arrow.y1 + 36}, ${arrow.x2} ${arrow.y2 - 36}, ${arrow.x2} ${arrow.y2}`} markerEnd="url(#intelArrowHead)" onClick={() => { setPair({ from: arrow.from, to: arrow.to }); setSelected(arrow.from); }} />
+                            const selectArrow = (e: React.MouseEvent | React.KeyboardEvent) => {
+                                e.stopPropagation();
+                                setPair({ from: arrow.from, to: arrow.to });
+                                setSelected(arrow.from);
+                            };
+                            return <g
+                                key={`arrow-${arrow.from}-${arrow.to}`}
+                                className={`archmap-arrow ${isActive ? 'active' : ''}`}
+                                role="button"
+                                tabIndex={0}
+                                aria-label={`${arrow.from} depends on ${arrow.to} (${arrow.count ?? 0} links)`}
+                                onClick={selectArrow}
+                                onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); selectArrow(e); } }}
+                            >
+                                <path d={`M ${arrow.x1} ${arrow.y1} C ${arrow.x1} ${arrow.y1 + 36}, ${arrow.x2} ${arrow.y2 - 36}, ${arrow.x2} ${arrow.y2}`} markerEnd="url(#intelArrowHead)" />
                                 <text x={(arrow.x1 + arrow.x2) / 2} y={(arrow.y1 + arrow.y2) / 2}>{arrow.count}</text>
                             </g>;
                         })}

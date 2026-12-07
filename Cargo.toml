@@ -3,7 +3,7 @@ members = ["crates/devlens-core", "crates/devlens-api"]
 resolver = "2"
 [workspace.package]
 edition = "2021"
-version = "0.2.12"
+version = "0.2.13"
 license = "MIT"
 [workspace.dependencies]
 serde = { version = "1", features = ["derive"] }

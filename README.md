@@ -4,7 +4,7 @@
 
 **Rust-first local repository intelligence platform for exploring codebase structure, dependencies, architecture layers, change impact, and static review findings — without executing repository code.**
 
-[![CI](https://github.com/byt3sh4d0w/DevLens/actions/workflows/ci.yml/badge.svg)](https://github.com/byt3sh4d0w/DevLens/actions/workflows/ci.yml) ![Version](https://img.shields.io/badge/version-v0.2.12-39cda3) ![Rust](https://img.shields.io/badge/rust-1.100.1%20GNU-e8b768) ![Frontend](https://img.shields.io/badge/frontend-React%2018%20%2B%20TS-67cbd8) ![Graph](https://img.shields.io/badge/graph-Cytoscape%20%2B%20Petgraph-a78bfa) ![License](https://img.shields.io/badge/license-MIT-2fd39a)
+[![CI](https://github.com/byt3sh4d0w/DevLens/actions/workflows/ci.yml/badge.svg)](https://github.com/byt3sh4d0w/DevLens/actions/workflows/ci.yml) ![Version](https://img.shields.io/badge/version-v0.2.13-39cda3) ![Rust](https://img.shields.io/badge/rust-1.100.1%20GNU-e8b768) ![Frontend](https://img.shields.io/badge/frontend-React%2018%20%2B%20TS-67cbd8) ![Graph](https://img.shields.io/badge/graph-Cytoscape%20%2B%20Petgraph-a78bfa) ![License](https://img.shields.io/badge/license-MIT-2fd39a)
 
 [Install](#installation) · [Usage](#usage-guide) · [Gallery](#visual-product-gallery) · [How It Works](#how-devlens-works) · [Accuracy](#static-analysis--accuracy) · [Security](#security-and-privacy) · [Tests](#testing-and-quality) · [Releases](https://github.com/byt3sh4d0w/DevLens/releases)
 
@@ -12,7 +12,7 @@
 
 </div>
 
-> **Status & Scope.** DevLens `v0.2.12` is a **local-first development preview** verified on Windows (`x86_64-pc-windows-gnu`, Rust `1.100.1`, Node `v26.13.1`). It analyzes **Rust**, **Python**, **JavaScript**, and **TypeScript** repositories statically via Tree-sitter without running `build.rs`, `npm install`, or target code. Do not expose the local API to untrusted networks.
+> **Status & Scope.** DevLens `v0.2.13` is a **local-first development preview** verified on Windows (`x86_64-pc-windows-gnu`, Rust `1.100.1`, Node `v26.13.1`). It analyzes **Rust**, **Python**, **JavaScript**, and **TypeScript** repositories statically via Tree-sitter without running `build.rs`, `npm install`, or target code. Do not expose the local API to untrusted networks.
 
 ---
 
@@ -204,15 +204,15 @@ Report security issues privately per [SECURITY.md](SECURITY.md).
 
 ## Testing and Quality
 
-Verified on `v0.2.12` (`stable-x86_64-pc-windows-gnu`, Node `v26.13.1`):
+Verified on `v0.2.13` (`stable-x86_64-pc-windows-gnu`, Node `v26.13.1`):
 
 ```powershell
 cargo +stable-x86_64-pc-windows-gnu fmt --all -- --check   # PASS (exit 0)
 cargo +stable-x86_64-pc-windows-gnu check --workspace --all-targets  # PASS (exit 0)
-cargo +stable-x86_64-pc-windows-gnu test --workspace       # PASS (13/13 Rust tests)
+cargo +stable-x86_64-pc-windows-gnu test --workspace       # PASS (18/18 Rust tests)
 cargo +stable-x86_64-pc-windows-gnu clippy --workspace --all-targets -- -D warnings  # PASS (0 warnings)
 npm --prefix apps/web audit                                # PASS (0 vulnerabilities)
-npm --prefix apps/web test                                 # PASS (31/31 frontend tests)
+npm --prefix apps/web test                                 # PASS (32/32 frontend tests)
 npm --prefix apps/web run build                            # PASS (tsc --noEmit && vite build)
 ```
 
@@ -240,8 +240,8 @@ DevLens/
 |---|---|
 | **Installation & Troubleshooting** | [docs/INSTALLATION.md](docs/INSTALLATION.md), [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md) |
 | **Architecture & Internals** | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), [BRAIN.md](BRAIN.md) |
-| **Accuracy & Quality** | [docs/STATIC-ANALYSIS-ACCURACY-0.2.12.md](docs/STATIC-ANALYSIS-ACCURACY-0.2.12.md), [docs/QA.md](docs/QA.md) |
-| **Release Notes** | [CHANGELOG.md](CHANGELOG.md), [docs/PATCH-0.2.12.md](docs/PATCH-0.2.12.md), [docs/PATCH-0.2.11.md](docs/PATCH-0.2.11.md) |
+| **Accuracy & Quality** | [docs/STATIC-ANALYSIS-ACCURACY-0.2.12.md](docs/STATIC-ANALYSIS-ACCURACY-0.2.12.md), [docs/PERFORMANCE-BENCHMARK-0.2.13.md](docs/PERFORMANCE-BENCHMARK-0.2.13.md), [docs/QA.md](docs/QA.md) |
+| **Release Notes** | [CHANGELOG.md](CHANGELOG.md), [docs/PATCH-0.2.13.md](docs/PATCH-0.2.13.md), [docs/PATCH-0.2.12.md](docs/PATCH-0.2.12.md), [docs/PATCH-0.2.11.md](docs/PATCH-0.2.11.md) |
 | **Security & Governance** | [SECURITY.md](SECURITY.md), [CONTRIBUTING.md](CONTRIBUTING.md), [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md) |
 
 ---

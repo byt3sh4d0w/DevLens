@@ -43,3 +43,6 @@ Modularized `devlens-core` into `model`, `metadata`, `extract`, `resolve_rust`, 
 
 ### Post-tag repository readiness updates (on `main`, newer than `v0.2.12` tag)
 Added cross-platform `scripts/` (`doctor`, `setup`, `start`, `common` for PowerShell and Bash), `docs/INSTALLATION.md`, `docs/TROUBLESHOOTING.md`, GitHub issue/PR templates, `.github/dependabot.yml`, `.github/workflows/release-build.yml` (artifact-only manual dispatch), CI status badge in `README.md`, and hardened `devlens-api` startup checks (`DEVLENS_ROOT`, `DEVLENS_TEMP`, `DEVLENS_WEB_DIST` / `<exe_dir>/web`, port `7878` `AddrInUse` error). Verified locally on Windows GNU; Linux/macOS/MSVC workflows are CI-configured.
+
+## v0.2.13 — Phase 3 security, performance & repository ingestion reliability
+Added `crates/devlens-api/src/git.rs` with persistent `git cat-file --batch` extraction (`DL-014`) and `ManagedProcessGroup` (Windows Job Objects / Unix process groups, `DL-003`). Hardened `parse_github_url` (`DL-004`), `authorize()` `Sec-Fetch-Site` check + HTTP integration tests (`DL-005`), `OnceLock<Regex>` reuse (`DL-015`), `AnalysisTimings` stage instrumentation, and `ArchitectureView` arrow `<g>` click/keyboard handling (`DL-020`). Updated `serde_json` to `1.0.157` (`RUSTSEC-2026-0649` / `RUSTSEC-2026-0650`) verified via `cargo-deny 0.22.3`.

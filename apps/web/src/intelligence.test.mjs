@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import { dependencyIndex, architectureLayers, treemapLayout } from './intelligence.mjs';
 const files = ['gui/a.py','gui/b.py','core/a.py','db/a.py'].map(path=>({path}));
 const edges = [{from:'gui/a.py',to:'core/a.py'},{from:'gui/b.py',to:'core/a.py'},{from:'core/a.py',to:'db/a.py'},{from:'gui/a.py',to:'gui/b.py'}];
@@ -22,3 +23,15 @@ test('treemap area matches metric shares and tiles never overlap',()=>{
  const tiles=treemapLayout([{id:'a',value:60},{id:'b',value:30},{id:'c',value:10},{id:'zero',value:0}]);assert.equal(tiles.length,3);for(const a of tiles){assert.ok(Math.abs(a.w*a.h/(1000*560)-a.value/100)<1e-10);for(const b of tiles){if(a===b)continue;assert.ok(Math.min(a.x+a.w,b.x+b.w)-Math.max(a.x,b.x)<=1e-8||Math.min(a.y+a.h,b.y+b.h)-Math.max(a.y,b.y)<=1e-8);}}
 });
 test('empty and zero-only inputs return empty visualizations',()=>{assert.deepEqual(treemapLayout([{id:'zero',value:0}]),[]);assert.deepEqual(architectureLayers([],[]),[]);assert.equal(dependencyIndex([],[]).links.size,0);});
+test('architecture arrow group handles both path and count label clicks accessibly', () => {
+    const tsx = fs.readFileSync(new URL('./IntelligenceViews.tsx', import.meta.url), 'utf8');
+    const css = fs.readFileSync(new URL('./style.css', import.meta.url), 'utf8');
+    const arrowGroupMatch = tsx.match(/<g[\s\S]*?className=\{`archmap-arrow[\s\S]*?<\/g>/);
+    assert.ok(arrowGroupMatch, 'archmap-arrow group should exist');
+    const groupMarkup = arrowGroupMatch[0];
+    assert.match(groupMarkup, /onClick=\{selectArrow\}/);
+    assert.match(groupMarkup, /role="button"/);
+    assert.match(groupMarkup, /tabIndex=\{0\}/);
+    assert.match(groupMarkup, /<path[\s\S]*?<text[\s\S]*?\{arrow\.count\}/);
+    assert.match(css, /\.archmap-arrow text[\s\S]*?pointer-events:\s*all;/);
+});

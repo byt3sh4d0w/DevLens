@@ -1439,6 +1439,10 @@ main.workspace-expanded .workspace { grid-column:1; }
     text-transform: uppercase;
 }
 
+.archmap-arrow {
+    cursor: pointer;
+}
+
 .archmap-arrow path {
     fill: none;
     stroke: rgba(120, 204, 255, 0.48);
@@ -1454,6 +1458,8 @@ main.workspace-expanded .workspace { grid-column:1; }
     paint-order: stroke;
     stroke: rgba(10, 16, 24, 0.75);
     stroke-width: 3px;
+    cursor: pointer;
+    pointer-events: all;
 }
 
 .archmap-arrow:hover path,

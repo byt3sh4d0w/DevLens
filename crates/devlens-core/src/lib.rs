@@ -9,7 +9,8 @@ mod resolve_rust;
 mod security;
 
 pub use model::{
-    Edge, FileReport, Finding, ImportClassification, ImportEvidence, ImportSummary, Report, Symbol,
+    AnalysisTimings, Edge, FileReport, Finding, ImportClassification, ImportEvidence,
+    ImportSummary, Report, Symbol,
 };
 
 use anyhow::{anyhow, Context, Result};
@@ -21,8 +22,12 @@ use std::{
     fs,
     io::Read,
     path::{Path, PathBuf},
+    sync::OnceLock,
+    time::Instant,
 };
 use tree_sitter::{Language, Parser};
+
+static SECRET_RE: OnceLock<Regex> = OnceLock::new();
 
 const MAX_FILES: usize = 5000;
 const MAX_BYTES: u64 = 1024 * 1024;
@@ -58,6 +63,7 @@ pub fn analyze(root: &Path) -> Result<Report> {
         return Err(anyhow!("Repository must be a directory"));
     }
 
+    let total_started = Instant::now();
     let mut report = Report {
         files: vec![],
         edges: vec![],
@@ -70,10 +76,15 @@ pub fn analyze(root: &Path) -> Result<Report> {
         non_file_imports: 0,
         import_summary: ImportSummary::default(),
         import_evidence: vec![],
+        timings: AnalysisTimings::default(),
     };
 
-    let secret_re =
-        Regex::new(r#"(?i)(api[_-]?key|secret|password|token)\s*[:=]\s*["'][^"'\r\n]{12,}["']"#)?;
+    let secret_re = SECRET_RE.get_or_init(|| {
+        Regex::new(r#"(?i)(api[_-]?key|secret|password|token)\s*[:=]\s*["'][^"'\r\n]{12,}["']"#)
+            .expect("constant secret regex")
+    });
+    let mut ast_parse_ns = 0u128;
+    let mut security_ns = 0u128;
 
     let mut total = 0u64;
     let mut visited = 0usize;
@@ -205,6 +216,7 @@ pub fn analyze(root: &Path) -> Result<Report> {
                 e.insert(p)
             }
         };
+        let parse_t0 = Instant::now();
         let Some(tree) = parser.parse(&src, None) else {
             if report.warnings.len() < 100 {
                 report.warnings.push(format!("Parser timed out: {path}"));
@@ -223,14 +235,18 @@ pub fn analyze(root: &Path) -> Result<Report> {
             extracted_imports: vec![],
         };
         extract::inspect_node(tree.root_node(), src.as_bytes(), lang, &mut file, 0);
+        ast_parse_ns += parse_t0.elapsed().as_nanos();
+
+        let sec_t0 = Instant::now();
         security::scan_security_findings(
             &path,
             lang,
             &src,
             tree.root_node(),
-            &secret_re,
+            secret_re,
             &mut report.findings,
         );
+        security_ns += sec_t0.elapsed().as_nanos();
 
         *report.languages.entry(lang.into()).or_default() += 1;
         report.files.push(file);
@@ -238,6 +254,7 @@ pub fn analyze(root: &Path) -> Result<Report> {
 
     report.files.sort_by(|a, b| a.path.cmp(&b.path));
     let paths: BTreeSet<String> = report.files.iter().map(|f| f.path.clone()).collect();
+    let manifest_t0 = Instant::now();
     let repo_metadata = metadata::load_repo_metadata(
         &root,
         &cargo_manifests,
@@ -246,12 +263,18 @@ pub fn analyze(root: &Path) -> Result<Report> {
         &pyprojects,
         &requirements,
     );
+    let manifest_ms = manifest_t0.elapsed().as_millis() as u64;
 
+    let resolve_t0 = Instant::now();
     let (edges, summary, evidence) =
         classify::classify_all_imports(&report.files, &paths, &repo_metadata);
+    let import_resolve_ms = resolve_t0.elapsed().as_millis() as u64;
 
+    let graph_t0 = Instant::now();
     report.edges = edges.into_iter().collect();
     report.cycles = cycles(&report.files, &report.edges);
+    let graph_ms = graph_t0.elapsed().as_millis() as u64;
+
     report.import_summary = summary;
     report.import_evidence = evidence;
     report.unresolved_imports = report.import_summary.unresolved + report.import_summary.ambiguous;
@@ -259,6 +282,14 @@ pub fn analyze(root: &Path) -> Result<Report> {
         report.import_summary.declared_external + report.import_summary.standard_library;
     report.non_file_imports =
         report.import_summary.non_code_asset + report.import_summary.dynamic_or_unsupported;
+    report.timings = AnalysisTimings {
+        manifest_ms,
+        ast_parse_ms: (ast_parse_ns / 1_000_000) as u64,
+        security_ms: (security_ns / 1_000_000) as u64,
+        import_resolve_ms,
+        graph_ms,
+        total_ms: total_started.elapsed().as_millis() as u64,
+    };
 
     // Raw import text can contain sensitive literals. Do not expose it in FileReport.
     for f in &mut report.files {

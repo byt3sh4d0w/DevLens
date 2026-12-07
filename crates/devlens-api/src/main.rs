@@ -1,3 +1,5 @@
+mod git;
+
 use axum::{
     extract::{DefaultBodyLimit, State},
     http::{HeaderMap, StatusCode},
@@ -7,7 +9,11 @@ use axum::{
 };
 use devlens_core::{analyze, impact, Report};
 use serde::{Deserialize, Serialize};
-use std::{path::PathBuf, sync::Arc, time::Duration};
+use std::{
+    path::PathBuf,
+    sync::{Arc, OnceLock},
+    time::Duration,
+};
 use tokio::sync::Semaphore;
 use tower_http::services::ServeDir;
 #[derive(Clone)]
@@ -50,6 +56,12 @@ fn authorize(headers: &HeaderMap) -> Result<(), ApiError> {
             return Err(error(StatusCode::FORBIDDEN, "Invalid Origin"));
         }
     }
+    if let Some(fetch_site) = headers.get("sec-fetch-site") {
+        let val = fetch_site.to_str().unwrap_or("");
+        if !matches!(val, "same-origin" | "none") {
+            return Err(error(StatusCode::FORBIDDEN, "Invalid Sec-Fetch-Site"));
+        }
+    }
     if headers
         .get("x-devlens-client")
         .and_then(|v| v.to_str().ok())
@@ -59,12 +71,39 @@ fn authorize(headers: &HeaderMap) -> Result<(), ApiError> {
     }
     Ok(())
 }
-fn github_url(s: &str) -> bool {
-    regex::Regex::new(
-        r"^https://github\.com/[A-Za-z0-9][A-Za-z0-9._-]{0,99}/[A-Za-z0-9][A-Za-z0-9._-]{0,99}/?$",
-    )
-    .expect("constant regex")
-    .is_match(s)
+
+static GITHUB_URL_RE: OnceLock<regex::Regex> = OnceLock::new();
+
+/// Validate and canonicalize public GitHub HTTPS repository URLs (with or without `.git`).
+fn parse_github_url(s: &str) -> Option<String> {
+    let trimmed = s.trim();
+    if trimmed.is_empty()
+        || trimmed.contains('\\')
+        || trimmed.contains('%')
+        || trimmed.contains('@')
+        || trimmed.contains("..")
+    {
+        return None;
+    }
+    let re = GITHUB_URL_RE.get_or_init(|| {
+        regex::Regex::new(
+            r"^https://github\.com/([A-Za-z0-9][A-Za-z0-9._-]{0,99})/([A-Za-z0-9][A-Za-z0-9._-]{0,99})/?$",
+        )
+        .expect("constant regex")
+    });
+    let caps = re.captures(trimmed)?;
+    let owner = caps.get(1)?.as_str();
+    let raw_repo = caps.get(2)?.as_str();
+    let repo = raw_repo.strip_suffix(".git").unwrap_or(raw_repo);
+    if repo.is_empty()
+        || repo.starts_with('-')
+        || owner.starts_with('-')
+        || owner == "."
+        || repo == "."
+    {
+        return None;
+    }
+    Some(format!("https://github.com/{owner}/{repo}.git"))
 }
 // Bound the clone duration while allowing slower connections to complete.
 const DEFAULT_CLONE_TIMEOUT_SECS: u64 = 600;
@@ -139,6 +178,14 @@ async fn clone_repository(
         .stdout(Stdio::null())
         .stderr(Stdio::piped());
 
+    let proc_group = git::ManagedProcessGroup::new().map_err(|e| {
+        eprintln!("[DevLens] Process group init failed: {e}");
+        error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Cannot initialize subprocess isolation",
+        )
+    })?;
+    proc_group.prepare_tokio_command(&mut cmd);
     eprintln!("[DevLens] Starting shallow clone (timeout: {seconds}s)");
     let started = std::time::Instant::now();
     let mut child = cmd.spawn().map_err(|e| {
@@ -148,6 +195,9 @@ async fn clone_repository(
             "Cannot start Git; check that Git is installed and on PATH",
         )
     })?;
+    if let Err(e) = proc_group.assign_tokio_child(&child) {
+        eprintln!("[DevLens] Process group assignment warning: {e}");
+    }
     // Drain stderr concurrently so a full pipe cannot stall Git. Keep only a
     // bounded tail for local diagnostics, never expose it to the browser.
     let mut stderr = child.stderr.take().expect("stderr is piped");
@@ -167,9 +217,11 @@ async fn clone_repository(
         tail
     });
     let status = tokio::time::timeout(Duration::from_secs(seconds), child.wait()).await;
-    if !matches!(&status, Ok(Ok(_))) {
-        // Reap the direct Git child before the temporary workspace is dropped.
+    if !matches!(&status, Ok(Ok(s)) if s.success()) {
+        // Terminate the entire Git process tree (including git-remote-https.exe) before cleanup.
+        proc_group.terminate();
         let _ = child.kill().await;
+        let _ = child.wait().await;
     }
     let diagnostic_tail = match tokio::time::timeout(Duration::from_secs(2), &mut diagnostics).await
     {
@@ -218,6 +270,9 @@ async fn scan(
             "An analysis is already running",
         )
     })?;
+    let total_t0 = std::time::Instant::now();
+    let mut clone_ms = 0u64;
+    let mut ext_stats = git::ExtractionStats::default();
     let (path, temp) = match req.kind.as_str() {
         "local" => {
             let root = app.root.as_ref().ok_or_else(|| {
@@ -239,12 +294,12 @@ async fn scan(
             (path, None)
         }
         "github" => {
-            if !github_url(&req.source) {
-                return Err(error(
+            let canonical_url = parse_github_url(&req.source).ok_or_else(|| {
+                error(
                     StatusCode::BAD_REQUEST,
                     "Use a public HTTPS github.com owner/repository URL",
-                ));
-            }
+                )
+            })?;
             let base = std::env::var_os("DEVLENS_TEMP")
                 .map(PathBuf::from)
                 .unwrap_or_else(|| {
@@ -280,13 +335,19 @@ async fn scan(
                 }
             };
             let path = temp.path().join("repo");
+            let clone_t0 = std::time::Instant::now();
             // No checkout: extract tracked regular blobs ourselves from Git's object database.
-            clone_repository(&req.source, &path, temp.path()).await?;
+            clone_repository(&canonical_url, &path, temp.path()).await?;
+            clone_ms = clone_t0.elapsed().as_millis() as u64;
+
             let treepath = temp.path().join("source");
             let repo = path.clone();
             let dest = treepath.clone();
+            let deadline = Duration::from_secs(parse_clone_timeout(
+                std::env::var("DEVLENS_CLONE_TIMEOUT_SECS").ok().as_deref(),
+            ));
             let (temp, result) = tokio::task::spawn_blocking(move || {
-                let r = extract(&repo, &dest);
+                let r = git::extract_with_stats(&repo, &dest, deadline);
                 (temp, r)
             })
             .await
@@ -296,7 +357,8 @@ async fn scan(
                     "Extraction worker failed",
                 )
             })?;
-            result.map_err(|_| {
+            ext_stats = result.map_err(|e| {
+                eprintln!("[DevLens] Extraction failed: {e}");
                 error(
                     StatusCode::BAD_REQUEST,
                     "Repository extraction failed or exceeded limits",
@@ -319,166 +381,18 @@ async fn scan(
             "Repository analysis failed",
         )
     })?;
+    eprintln!(
+        "[DevLens] Analysis complete: clone={}ms enum={}ms extract={}ms (git_procs={}, files={}, bytes={}) core={}ms total={}ms",
+        clone_ms,
+        ext_stats.enumerate_ms,
+        ext_stats.extract_ms,
+        ext_stats.git_subprocesses,
+        ext_stats.extracted_files,
+        ext_stats.total_bytes,
+        report.timings.total_ms,
+        total_t0.elapsed().as_millis()
+    );
     Ok(Json(report))
-}
-// Extract tracked regular blobs without checking out or executing repository code.
-fn extract(repo: &std::path::Path, dest: &std::path::Path) -> anyhow::Result<()> {
-    use std::{
-        fs,
-        io::{BufRead, BufReader, Read},
-        path::Component,
-        process::{Command, Stdio},
-    };
-    fs::create_dir_all(dest)?;
-    let mut tree = Command::new("git")
-        .arg("-C")
-        .arg(repo)
-        .args(["ls-tree", "-r", "-z", "HEAD"])
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()?;
-    let result = (|| -> anyhow::Result<()> {
-        let mut reader = BufReader::new(
-            tree.stdout
-                .take()
-                .ok_or_else(|| anyhow::anyhow!("Missing stdout"))?,
-        );
-        let mut total = 0u64;
-        let mut entries = 0;
-        let mut extracted = 0;
-        loop {
-            let mut entry = Vec::new();
-            let n = reader.by_ref().take(16385).read_until(0, &mut entry)?;
-            if n == 0 {
-                break;
-            }
-            entries += 1;
-            if n > 16384 || entry.last() != Some(&0) || entries > 100_000 {
-                anyhow::bail!("Tree limit");
-            }
-            entry.pop();
-            let Ok(entry) = String::from_utf8(entry) else {
-                continue;
-            };
-            let Some((meta, name)) = entry.split_once('\t') else {
-                continue;
-            };
-            let fields: Vec<_> = meta.split_whitespace().collect();
-            if fields.len() != 3 || !matches!(fields[0], "100644" | "100755") || fields[1] != "blob"
-            {
-                continue;
-            }
-            let relative = std::path::Path::new(name);
-            if name.contains('\\')
-                || name.contains(':')
-                || relative
-                    .components()
-                    .any(|c| !matches!(c, Component::Normal(_)))
-                || name.split('/').any(|p| {
-                    p.starts_with('.') && p != ".gitignore"
-                        || matches!(p, "node_modules" | "target" | "vendor" | "dist")
-                })
-            {
-                continue;
-            }
-            if !matches!(
-                relative.extension().and_then(|x| x.to_str()),
-                Some("rs" | "py" | "js" | "jsx" | "mjs" | "mts" | "cjs" | "cts" | "ts" | "tsx")
-            ) && !matches!(
-                relative.file_name().and_then(|x| x.to_str()),
-                Some(
-                    ".gitignore"
-                        | "Cargo.toml"
-                        | "package.json"
-                        | "tsconfig.json"
-                        | "pyproject.toml"
-                        | "requirements.txt"
-                )
-            ) {
-                continue;
-            }
-            if name.split('/').any(|p| {
-                let stem = p.split('.').next().unwrap_or("").to_ascii_uppercase();
-                p.ends_with('.')
-                    || p.ends_with(' ')
-                    || matches!(
-                        stem.as_str(),
-                        "CON"
-                            | "PRN"
-                            | "AUX"
-                            | "NUL"
-                            | "COM1"
-                            | "COM2"
-                            | "COM3"
-                            | "COM4"
-                            | "COM5"
-                            | "COM6"
-                            | "COM7"
-                            | "COM8"
-                            | "COM9"
-                            | "LPT1"
-                            | "LPT2"
-                            | "LPT3"
-                            | "LPT4"
-                            | "LPT5"
-                            | "LPT6"
-                            | "LPT7"
-                            | "LPT8"
-                            | "LPT9"
-                    )
-            }) {
-                continue;
-            }
-            extracted += 1;
-            if extracted > 5000 {
-                anyhow::bail!("File limit");
-            }
-            if !fields[2].chars().all(|c| c.is_ascii_hexdigit()) {
-                continue;
-            }
-            let mut blob = Command::new("git")
-                .arg("-C")
-                .arg(repo)
-                .args(["cat-file", "blob", fields[2]])
-                .stdout(Stdio::piped())
-                .stderr(Stdio::null())
-                .spawn()?;
-            let mut bytes = Vec::new();
-            let read = blob
-                .stdout
-                .take()
-                .ok_or_else(|| anyhow::anyhow!("Missing blob"))?
-                .take(1_048_577)
-                .read_to_end(&mut bytes);
-            if read.is_err() || bytes.len() > 1_048_576 {
-                let _ = blob.kill();
-                let _ = blob.wait();
-                continue;
-            }
-            if !blob.wait()?.success() {
-                continue;
-            }
-            total += bytes.len() as u64;
-            if total > 64 * 1024 * 1024 {
-                anyhow::bail!("Source limit");
-            }
-            let out = dest.join(relative);
-            if let Some(parent) = out.parent() {
-                fs::create_dir_all(parent)?;
-            }
-            fs::write(out, bytes)?;
-        }
-        Ok(())
-    })();
-    if result.is_err() {
-        let _ = tree.kill();
-    }
-    let status = tree.wait()?;
-    result?;
-    if !status.success() {
-        anyhow::bail!("Tree command failed");
-    }
-    Ok(())
 }
 #[derive(Deserialize)]
 struct ImpactRequest {
@@ -601,6 +515,16 @@ fn warn_startup_environment() -> anyhow::Result<()> {
     Ok(())
 }
 
+fn build_router(app: App, web: &std::path::Path) -> Router {
+    Router::new()
+        .route("/api/health", get(health))
+        .route("/api/analyze", post(scan))
+        .route("/api/impact", post(impact_route))
+        .layer(DefaultBodyLimit::max(2 * 1024 * 1024))
+        .fallback_service(ServeDir::new(web))
+        .with_state(app)
+}
+
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
     let root = resolve_devlens_root(std::env::var_os("DEVLENS_ROOT").as_deref())?;
@@ -617,13 +541,7 @@ async fn main() -> anyhow::Result<()> {
         root,
         slots: Arc::new(Semaphore::new(1)),
     };
-    let router = Router::new()
-        .route("/api/health", get(health))
-        .route("/api/analyze", post(scan))
-        .route("/api/impact", post(impact_route))
-        .layer(DefaultBodyLimit::max(2 * 1024 * 1024))
-        .fallback_service(ServeDir::new(&web))
-        .with_state(app);
+    let router = build_router(app, &web);
     let listener = tokio::net::TcpListener::bind("127.0.0.1:7878")
         .await
         .map_err(|e| {
@@ -658,15 +576,333 @@ mod tests {
 
     #[test]
     fn urls() {
-        assert!(github_url("https://github.com/owner/repo"));
+        assert_eq!(
+            parse_github_url("https://github.com/owner/repo").as_deref(),
+            Some("https://github.com/owner/repo.git")
+        );
+        assert_eq!(
+            parse_github_url("https://github.com/owner/repo.git/").as_deref(),
+            Some("https://github.com/owner/repo.git")
+        );
         for bad in [
             "http://github.com/a/b",
             "https://github.com.evil.test/a/b",
+            "https://github.com:443/a/b",
+            "https://user:pass@github.com/a/b",
             "https://github.com/a/b?x=1",
+            "https://github.com/a/b#frag",
             "https://github.com/a/../b",
+            "https://github.com/a/%2e%2e/b",
+            "https://github.com/-bad/repo",
+            "https://github.com/owner/-bad",
+            "https://github.com/owner/repo\\evil",
+            "https://github.com/owner/.git",
         ] {
-            assert!(!github_url(bad));
+            assert!(
+                parse_github_url(bad).is_none(),
+                "Expected URL to be rejected: {bad}"
+            );
         }
+    }
+
+    fn test_workspace_dir(prefix: &str) -> tempfile::TempDir {
+        let base = std::env::var_os("DEVLENS_TEST_TEMP")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| {
+                PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/devlens-test-tmp")
+            });
+        std::fs::create_dir_all(&base).unwrap();
+        tempfile::Builder::new()
+            .prefix(prefix)
+            .tempdir_in(&base)
+            .unwrap()
+    }
+
+    #[test]
+    fn batch_extraction_protocol_and_limits() {
+        use std::io::Cursor;
+        let ws = test_workspace_dir("devlens-batch-test-");
+        let oid = "0123456789abcdef0123456789abcdef01234567".to_owned();
+        let entries = vec![(oid.clone(), PathBuf::from("src/lib.rs"))];
+
+        // 1. Valid response (including non-UTF8 binary-safe bytes)
+        let payload = b"fn a() {}\n\xff\xfe";
+        let mut resp = format!("{oid} blob {}\n", payload.len()).into_bytes();
+        resp.extend_from_slice(payload);
+        resp.push(b'\n');
+        let mut out_reqs = Vec::new();
+        let (count, bytes) = git::extract_from_batch_streams(
+            &entries,
+            ws.path(),
+            &mut out_reqs,
+            &mut Cursor::new(resp),
+            std::time::Instant::now(),
+            Duration::from_secs(10),
+        )
+        .unwrap();
+        assert_eq!(count, 1);
+        assert_eq!(bytes, payload.len() as u64);
+        assert_eq!(
+            std::fs::read(ws.path().join("src/lib.rs")).unwrap(),
+            payload
+        );
+
+        // 2. Missing object
+        let err = git::extract_from_batch_streams(
+            &entries,
+            ws.path(),
+            &mut Vec::new(),
+            &mut Cursor::new(format!("{oid} missing\n").into_bytes()),
+            std::time::Instant::now(),
+            Duration::from_secs(10),
+        )
+        .unwrap_err();
+        assert!(err.to_string().contains("Missing Git object"));
+
+        // 3. Oversized object rejected before allocation
+        let err = git::extract_from_batch_streams(
+            &entries,
+            ws.path(),
+            &mut Vec::new(),
+            &mut Cursor::new(format!("{oid} blob {}\n", git::MAX_FILE_BYTES + 1).into_bytes()),
+            std::time::Instant::now(),
+            Duration::from_secs(10),
+        )
+        .unwrap_err();
+        assert!(err.to_string().contains("per-file limit"));
+
+        // 4. Malformed header & truncated payload
+        assert!(git::extract_from_batch_streams(
+            &entries,
+            ws.path(),
+            &mut Vec::new(),
+            &mut Cursor::new(b"not-a-valid-header\n".to_vec()),
+            std::time::Instant::now(),
+            Duration::from_secs(10),
+        )
+        .is_err());
+
+        assert!(git::extract_from_batch_streams(
+            &entries,
+            ws.path(),
+            &mut Vec::new(),
+            &mut Cursor::new(format!("{oid} blob 100\nabc").into_bytes()),
+            std::time::Instant::now(),
+            Duration::from_secs(10),
+        )
+        .is_err());
+
+        // 5. Expired extraction deadline
+        assert!(git::extract_from_batch_streams(
+            &entries,
+            ws.path(),
+            &mut Vec::new(),
+            &mut Cursor::new(Vec::<u8>::new()),
+            std::time::Instant::now() - Duration::from_secs(5),
+            Duration::from_secs(1),
+        )
+        .is_err());
+    }
+
+    #[test]
+    fn batch_extraction_against_real_git_repo() {
+        let ws = test_workspace_dir("devlens-git-real-");
+        let repo = ws.path().join("repo");
+        let dest = ws.path().join("extracted");
+        std::fs::create_dir_all(repo.join("src")).unwrap();
+        std::fs::write(repo.join("src/main.rs"), "fn main() {}\n").unwrap();
+        std::fs::write(repo.join("package.json"), "{}\n").unwrap();
+        std::fs::write(repo.join("ignored.bin"), [0u8, 1, 2, 3]).unwrap();
+
+        for args in [
+            vec!["init", "-b", "main"],
+            vec!["config", "user.name", "test"],
+            vec!["config", "user.email", "test@local"],
+            vec!["add", "-A"],
+            vec!["commit", "-m", "init"],
+        ] {
+            let st = std::process::Command::new("git")
+                .arg("-C")
+                .arg(&repo)
+                .args(&args)
+                .status()
+                .unwrap();
+            assert!(st.success());
+        }
+
+        let stats = git::extract_with_stats(&repo, &dest, Duration::from_secs(30)).unwrap();
+        assert_eq!(stats.git_subprocesses, 2);
+        assert_eq!(stats.extracted_files, 2);
+        assert!(dest.join("src/main.rs").is_file());
+        assert!(dest.join("package.json").is_file());
+        assert!(!dest.join("ignored.bin").exists());
+    }
+
+    #[test]
+    fn process_group_terminates_child_tree() {
+        let group = git::ManagedProcessGroup::new().unwrap();
+        #[cfg(windows)]
+        let mut cmd = {
+            let mut c = std::process::Command::new("cmd");
+            c.args(["/C", "ping -n 30 127.0.0.1 > nul"]);
+            c
+        };
+        #[cfg(unix)]
+        let mut cmd = {
+            let mut c = std::process::Command::new("sh");
+            c.args(["-c", "sleep 30"]);
+            c
+        };
+        let mut child = group.spawn_std(&mut cmd).unwrap();
+        group.terminate();
+        let status = child.wait().unwrap();
+        assert!(!status.success());
+    }
+
+    #[tokio::test]
+    async fn tokio_process_group_terminates_tree_on_timeout() {
+        let group = git::ManagedProcessGroup::new().unwrap();
+        #[cfg(windows)]
+        let mut cmd = {
+            let mut c = tokio::process::Command::new("cmd");
+            c.args(["/C", "ping -n 30 127.0.0.1 > nul"]);
+            c
+        };
+        #[cfg(unix)]
+        let mut cmd = {
+            let mut c = tokio::process::Command::new("sh");
+            c.args(["-c", "sleep 30 & wait"]);
+            c
+        };
+        group.prepare_tokio_command(&mut cmd);
+        let mut child = cmd.spawn().unwrap();
+        group.assign_tokio_child(&child).unwrap();
+        let timed = tokio::time::timeout(Duration::from_millis(100), child.wait()).await;
+        assert!(timed.is_err());
+        group.terminate();
+        let _ = child.kill().await;
+        let status = child.wait().await.unwrap();
+        assert!(!status.success());
+    }
+
+    #[tokio::test]
+    async fn api_authorization_and_security_controls() {
+        use axum::body::Body;
+        use axum::http::Request as HttpRequest;
+        use tower::ServiceExt;
+
+        let ws = test_workspace_dir("devlens-api-http-");
+        let web = ws.path().join("web");
+        let allowed_root = ws.path().join("projects");
+        std::fs::create_dir_all(&web).unwrap();
+        std::fs::create_dir_all(allowed_root.join("sample")).unwrap();
+        std::fs::write(web.join("index.html"), "<!doctype html>").unwrap();
+        std::fs::write(allowed_root.join("sample/a.py"), "x = 1\n").unwrap();
+
+        let app = App {
+            root: Some(allowed_root.canonicalize().unwrap()),
+            slots: Arc::new(Semaphore::new(1)),
+        };
+        let router = build_router(app, &web);
+
+        // 1. /api/health succeeds
+        let res = router
+            .clone()
+            .oneshot(
+                HttpRequest::builder()
+                    .uri("/api/health")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+
+        // 2. Missing X-DevLens-Client -> 403
+        let res = router
+            .clone()
+            .oneshot(
+                HttpRequest::builder()
+                    .method("POST")
+                    .uri("/api/analyze")
+                    .header("host", "127.0.0.1:7878")
+                    .header("content-type", "application/json")
+                    .body(Body::from(r#"{"kind":"local","source":"sample"}"#))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::FORBIDDEN);
+
+        // 3. Invalid Host (DNS rebinding) -> 403
+        let res = router
+            .clone()
+            .oneshot(
+                HttpRequest::builder()
+                    .method("POST")
+                    .uri("/api/analyze")
+                    .header("host", "evil.local:7878")
+                    .header("x-devlens-client", "local")
+                    .header("content-type", "application/json")
+                    .body(Body::from(r#"{"kind":"local","source":"sample"}"#))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::FORBIDDEN);
+
+        // 4. Cross-site Sec-Fetch-Site -> 403
+        let res = router
+            .clone()
+            .oneshot(
+                HttpRequest::builder()
+                    .method("POST")
+                    .uri("/api/analyze")
+                    .header("host", "127.0.0.1:7878")
+                    .header("sec-fetch-site", "cross-site")
+                    .header("x-devlens-client", "local")
+                    .header("content-type", "application/json")
+                    .body(Body::from(r#"{"kind":"local","source":"sample"}"#))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::FORBIDDEN);
+
+        // 5. Path traversal outside DEVLENS_ROOT -> 403
+        let res = router
+            .clone()
+            .oneshot(
+                HttpRequest::builder()
+                    .method("POST")
+                    .uri("/api/analyze")
+                    .header("host", "127.0.0.1:7878")
+                    .header("x-devlens-client", "local")
+                    .header("content-type", "application/json")
+                    .body(Body::from(r#"{"kind":"local","source":"../web"}"#))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::FORBIDDEN);
+
+        // 6. Valid local request -> 200
+        let res = router
+            .oneshot(
+                HttpRequest::builder()
+                    .method("POST")
+                    .uri("/api/analyze")
+                    .header("host", "127.0.0.1:7878")
+                    .header("origin", "http://127.0.0.1:7878")
+                    .header("sec-fetch-site", "same-origin")
+                    .header("x-devlens-client", "local")
+                    .header("content-type", "application/json")
+                    .body(Body::from(r#"{"kind":"local","source":"sample"}"#))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
     }
 
     #[test]
