@@ -40,3 +40,6 @@ Removed unused `tower-http` `limit` feature, replaced `core.hooksPath=/dev/null`
 
 ## v0.2.12 — Phase 2 static analysis intelligence and accuracy
 Modularized `devlens-core` into `model`, `metadata`, `extract`, `resolve_rust`, `resolve_js`, `resolve_python`, `classify`, and `security`. Added 8-category import classification (`ImportSummary` + `ImportEvidence`), nested/grouped Rust `use` & `#[path]` & workspace/path dependency resolution, `tsconfig.json` `baseUrl`/`paths` wildcard & JSONC support, Python `src`-layout & relative submodule resolution, AST-context security findings, and Overview/Inspector UI evidence integration.
+
+### Post-tag repository readiness updates (on `main`, newer than `v0.2.12` tag)
+Added cross-platform `scripts/` (`doctor`, `setup`, `start`, `common` for PowerShell and Bash), `docs/INSTALLATION.md`, `docs/TROUBLESHOOTING.md`, GitHub issue/PR templates, `.github/dependabot.yml`, `.github/workflows/release-build.yml` (artifact-only manual dispatch), CI status badge in `README.md`, and hardened `devlens-api` startup checks (`DEVLENS_ROOT`, `DEVLENS_TEMP`, `DEVLENS_WEB_DIST` / `<exe_dir>/web`, port `7878` `AddrInUse` error). Verified locally on Windows GNU; Linux/macOS/MSVC workflows are CI-configured.

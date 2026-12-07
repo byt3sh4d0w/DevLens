@@ -1,0 +1,71 @@
+name: Release package preview
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  package:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+            exe: devlens-api.exe
+          - os: ubuntu-latest
+            target: x86_64-unknown-linux-gnu
+            exe: devlens-api
+          - os: macos-15
+            target: aarch64-apple-darwin
+            exe: devlens-api
+          - os: macos-15-intel
+            target: x86_64-apple-darwin
+            exe: devlens-api
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm --prefix apps/web ci
+      - run: npm --prefix apps/web test
+      - run: npm --prefix apps/web run build
+      - run: cargo test --locked --workspace --target ${{ matrix.target }}
+      - run: cargo build --locked --release -p devlens-api --target ${{ matrix.target }}
+      - name: Stage package and smoke test outside source directory
+        shell: pwsh
+        run: |
+          $stage = Join-Path $env:RUNNER_TEMP 'devlens package'
+          New-Item -ItemType Directory -Path $stage | Out-Null
+          Copy-Item "target/${{ matrix.target }}/release/${{ matrix.exe }}" $stage
+          Copy-Item apps/web/dist (Join-Path $stage 'web') -Recurse
+          Copy-Item LICENSE,docs/INSTALLATION.md $stage
+          $env:DEVLENS_TEMP = Join-Path $env:RUNNER_TEMP 'devlens-smoke-temp'
+          Remove-Item Env:DEVLENS_WEB_DIST -ErrorAction SilentlyContinue
+          $p = Start-Process -FilePath (Join-Path $stage '${{ matrix.exe }}') -WorkingDirectory $env:RUNNER_TEMP -PassThru
+          try {
+            $ok = $false
+            for ($i=0; $i -lt 30; $i++) {
+              if ($p.HasExited) { throw 'Packaged server exited early' }
+              try {
+                $h = Invoke-RestMethod http://127.0.0.1:7878/api/health -TimeoutSec 2
+                $page = Invoke-WebRequest http://127.0.0.1:7878/ -TimeoutSec 2
+                if ($h.status -eq 'ok' -and $page.StatusCode -eq 200) { $ok = $true; break }
+              } catch { Start-Sleep -Seconds 1 }
+            }
+            if (-not $ok) { throw 'Package smoke test failed' }
+          } finally { if (-not $p.HasExited) { Stop-Process -Id $p.Id; $p.WaitForExit() } }
+          $archive = Join-Path $PWD 'DevLens-${{ matrix.target }}.tar.gz'
+          tar -czf $archive -C $stage .
+          if ($LASTEXITCODE -ne 0) { throw 'Archive failed' }
+          $hash = (Get-FileHash $archive -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$hash  $(Split-Path -Leaf $archive)" | Set-Content "$archive.sha256" -Encoding ascii
+      - uses: actions/upload-artifact@v4
+        with:
+          name: DevLens-${{ matrix.target }}
+          path: |
+            DevLens-${{ matrix.target }}.tar.gz
+            DevLens-${{ matrix.target }}.tar.gz.sha256

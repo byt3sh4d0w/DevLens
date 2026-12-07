@@ -2,6 +2,14 @@
 
 All notable changes to DevLens are documented in this file.
 
+## [Unreleased — Repository Readiness on `main` (post-`v0.2.12` tag)]
+
+### Added & Improved
+- Added cross-platform helper scripts (`scripts/common.*`, `scripts/doctor.*`, `scripts/setup.*`, `scripts/start.*` for PowerShell and Bash).
+- Added `docs/INSTALLATION.md` and `docs/TROUBLESHOOTING.md` (covering `STATUS_DLL_INIT_FAILED`/`CARGO_TARGET_DIR`, `PermissionDenied`, missing `gcc`, port `7878`, and missing `dist/index.html`).
+- Added `.github/ISSUE_TEMPLATE/`, `.github/PULL_REQUEST_TEMPLATE.md`, `.github/dependabot.yml`, `.github/workflows/release-build.yml`, and CI badge in `README.md`.
+- Hardened `crates/devlens-api/src/main.rs` startup validation (`DEVLENS_ROOT`, `DEVLENS_TEMP` writability probe, `<exe_dir>/web` + `apps/web/dist` resolution with `index.html` check, and clear `AddrInUse` error on port `7878`).
+
 ## [0.2.12] - 2026-12-06
 
 ### Added

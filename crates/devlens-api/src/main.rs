@@ -499,26 +499,146 @@ async fn health() -> impl IntoResponse {
         "version": env!("CARGO_PKG_VERSION")
     }))
 }
+fn resolve_devlens_root(value: Option<&std::ffi::OsStr>) -> anyhow::Result<Option<PathBuf>> {
+    let Some(raw) = value else {
+        return Ok(None);
+    };
+    if raw.is_empty() {
+        anyhow::bail!("DEVLENS_ROOT is set but empty. Unset it or set it to a valid directory.");
+    }
+    let path = PathBuf::from(raw);
+    let canonical = path.canonicalize().map_err(|e| {
+        anyhow::anyhow!(
+            "Invalid DEVLENS_ROOT ('{}'): {e}. Set DEVLENS_ROOT to an existing directory.",
+            path.display()
+        )
+    })?;
+    if !canonical.is_dir() {
+        anyhow::bail!(
+            "Invalid DEVLENS_ROOT ('{}'): path is not a directory.",
+            canonical.display()
+        );
+    }
+    Ok(Some(canonical))
+}
+
+fn resolve_web_dist(
+    env_val: Option<&std::ffi::OsStr>,
+    cwd: &std::path::Path,
+    exe_path: Option<&std::path::Path>,
+) -> anyhow::Result<PathBuf> {
+    if let Some(raw) = env_val {
+        let dir = PathBuf::from(raw);
+        if !dir.is_dir() || !dir.join("index.html").is_file() {
+            anyhow::bail!(
+                "DEVLENS_WEB_DIST ('{}') is missing index.html. Build the frontend with `npm --prefix apps/web ci && npm --prefix apps/web run build`.",
+                dir.display()
+            );
+        }
+        return Ok(dir);
+    }
+
+    let mut candidates = vec![cwd.join("apps").join("web").join("dist")];
+    if let Some(exe_dir) = exe_path.and_then(|p| p.parent()) {
+        candidates.push(exe_dir.join("web"));
+        candidates.push(exe_dir.join("dist"));
+        candidates.push(exe_dir.join("apps").join("web").join("dist"));
+        candidates.push(
+            exe_dir
+                .join("..")
+                .join("..")
+                .join("apps")
+                .join("web")
+                .join("dist"),
+        );
+        candidates.push(
+            exe_dir
+                .join("..")
+                .join("..")
+                .join("..")
+                .join("apps")
+                .join("web")
+                .join("dist"),
+        );
+    }
+
+    for candidate in &candidates {
+        if candidate.is_dir() && candidate.join("index.html").is_file() {
+            return Ok(candidate
+                .canonicalize()
+                .unwrap_or_else(|_| candidate.clone()));
+        }
+    }
+
+    anyhow::bail!(
+        "Frontend bundle not found (missing apps/web/dist/index.html). Run `npm --prefix apps/web ci && npm --prefix apps/web run build` (or run scripts/setup.ps1 / scripts/setup.sh) before starting DevLens."
+    );
+}
+
+fn warn_startup_environment() -> anyhow::Result<()> {
+    if std::process::Command::new("git")
+        .arg("--version")
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status()
+        .is_err()
+    {
+        eprintln!("[DevLens] Warning: `git` was not found on PATH. Public GitHub analysis will fail until Git is installed; local folder analysis remains available.");
+    }
+
+    if let Some(temp_base) = std::env::var_os("DEVLENS_TEMP") {
+        let p = PathBuf::from(&temp_base);
+        std::fs::create_dir_all(&p)
+            .map_err(|e| anyhow::anyhow!("Cannot create DEVLENS_TEMP ('{}'): {e}", p.display()))?;
+        let probe = tempfile::Builder::new()
+            .prefix(".devlens-probe-")
+            .tempdir_in(&p)
+            .map_err(|e| {
+                anyhow::anyhow!("DEVLENS_TEMP ('{}') is not writable: {e}", p.display())
+            })?;
+        probe.close()?;
+    }
+    Ok(())
+}
+
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
-    let root = std::env::var_os("DEVLENS_ROOT")
-        .map(PathBuf::from)
-        .map(|p| p.canonicalize())
-        .transpose()?;
+    let root = resolve_devlens_root(std::env::var_os("DEVLENS_ROOT").as_deref())?;
+    let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+    let exe = std::env::current_exe().ok();
+    let web = resolve_web_dist(
+        std::env::var_os("DEVLENS_WEB_DIST").as_deref(),
+        &cwd,
+        exe.as_deref(),
+    )?;
+    warn_startup_environment()?;
+
     let app = App {
         root,
         slots: Arc::new(Semaphore::new(1)),
     };
-    let web = std::env::var("DEVLENS_WEB_DIST").unwrap_or_else(|_| "apps/web/dist".into());
     let router = Router::new()
         .route("/api/health", get(health))
         .route("/api/analyze", post(scan))
         .route("/api/impact", post(impact_route))
         .layer(DefaultBodyLimit::max(2 * 1024 * 1024))
-        .fallback_service(ServeDir::new(web))
+        .fallback_service(ServeDir::new(&web))
         .with_state(app);
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:7878").await?;
-    println!("DevLens: http://127.0.0.1:7878");
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:7878")
+        .await
+        .map_err(|e| {
+            if e.kind() == std::io::ErrorKind::AddrInUse {
+                anyhow::anyhow!(
+                    "Port 127.0.0.1:7878 is already in use. Stop the existing DevLens instance or free port 7878 before starting DevLens."
+                )
+            } else {
+                anyhow::anyhow!("Cannot bind to 127.0.0.1:7878: {e}")
+            }
+        })?;
+    println!(
+        "DevLens: http://127.0.0.1:7878 (frontend: {})",
+        web.display()
+    );
     axum::serve(listener, router).await?;
     Ok(())
 }
@@ -566,5 +686,42 @@ mod tests {
         assert!(hooks.starts_with(workspace.path()));
         assert_ne!(hooks, std::path::Path::new("/dev/null"));
         assert_eq!(std::fs::read_dir(&hooks).unwrap().count(), 0);
+    }
+
+    #[test]
+    fn startup_root_and_web_dist_validation() {
+        let base = std::env::var_os("DEVLENS_TEST_TEMP")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| {
+                PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/devlens-test-tmp")
+            });
+        std::fs::create_dir_all(&base).unwrap();
+        let ws = tempfile::Builder::new()
+            .prefix("devlens-startup-test-")
+            .tempdir_in(&base)
+            .unwrap();
+
+        assert!(resolve_devlens_root(None).unwrap().is_none());
+        assert!(resolve_devlens_root(Some(std::ffi::OsStr::new(""))).is_err());
+        assert!(resolve_devlens_root(Some(ws.path().join("missing").as_os_str())).is_err());
+        assert!(resolve_devlens_root(Some(ws.path().as_os_str()))
+            .unwrap()
+            .is_some());
+
+        let empty_cwd = ws.path().join("other-cwd");
+        std::fs::create_dir_all(&empty_cwd).unwrap();
+        let pkg_dir = ws.path().join("pkg");
+        let bundled_web = pkg_dir.join("web");
+        std::fs::create_dir_all(&bundled_web).unwrap();
+        let fake_exe = pkg_dir.join("devlens-api.exe");
+
+        // Missing index.html must fail clearly
+        assert!(resolve_web_dist(None, &empty_cwd, Some(&fake_exe)).is_err());
+        assert!(resolve_web_dist(Some(bundled_web.as_os_str()), &empty_cwd, None).is_err());
+
+        // Creating index.html allows discovery from exe_dir/web even from another CWD
+        std::fs::write(bundled_web.join("index.html"), "<!doctype html>").unwrap();
+        let found = resolve_web_dist(None, &empty_cwd, Some(&fake_exe)).unwrap();
+        assert_eq!(found, bundled_web.canonicalize().unwrap());
     }
 }

@@ -4,7 +4,7 @@
 
 **Rust-first local repository intelligence platform for exploring codebase structure, dependencies, architecture layers, change impact, and static review findings — without executing repository code.**
 
-![Version](https://img.shields.io/badge/version-v0.2.12-39cda3) ![Rust](https://img.shields.io/badge/rust-1.100.1%20GNU-e8b768) ![Frontend](https://img.shields.io/badge/frontend-React%2018%20%2B%20TS-67cbd8) ![Graph](https://img.shields.io/badge/graph-Cytoscape%20%2B%20Petgraph-a78bfa) ![License](https://img.shields.io/badge/license-MIT-2fd39a)
+[![CI](https://github.com/byt3sh4d0w/DevLens/actions/workflows/ci.yml/badge.svg)](https://github.com/byt3sh4d0w/DevLens/actions/workflows/ci.yml) ![Version](https://img.shields.io/badge/version-v0.2.12-39cda3) ![Rust](https://img.shields.io/badge/rust-1.100.1%20GNU-e8b768) ![Frontend](https://img.shields.io/badge/frontend-React%2018%20%2B%20TS-67cbd8) ![Graph](https://img.shields.io/badge/graph-Cytoscape%20%2B%20Petgraph-a78bfa) ![License](https://img.shields.io/badge/license-MIT-2fd39a)
 
 [Install](#installation) · [Usage](#usage-guide) · [Gallery](#visual-product-gallery) · [How It Works](#how-devlens-works) · [Accuracy](#static-analysis--accuracy) · [Security](#security-and-privacy) · [Tests](#testing-and-quality) · [Releases](https://github.com/byt3sh4d0w/DevLens/releases)
 
@@ -114,21 +114,46 @@ flowchart TD
 ## Installation
 
 **Prerequisites:**
-- **Rust toolchain** + Cargo + C/C++ compiler (`gcc`/`clang`/MSVC for Tree-sitter grammars). On Windows, `stable-x86_64-pc-windows-gnu` with MSYS2/MinGW `gcc` is verified.
-- **Node.js** `20.19+` or `22.12+` and **npm**.
-- **Git** on `PATH` (for public GitHub repository cloning).
+- **Git** (`2.x+`): https://git-scm.com/downloads
+- **Rust & Cargo** (`1.80+`, verified on `1.100.1`): https://rustup.rs/ — on Windows, install `stable-x86_64-pc-windows-gnu` and MSYS2 `gcc` (https://www.msys2.org/); on Linux install `build-essential`; on macOS run `xcode-select --install` *(Windows MSVC, Linux, and macOS are CI-configured; local verification was performed on Windows GNU)*.
+- **Node.js & npm** (`20.19.0+` or `22.12.0+`, verified on `v26.13.1`): https://nodejs.org/
+
+### Clone & Quick Start
 
 ```powershell
-# 1. Install frontend dependencies and build production bundle
+git clone https://github.com/byt3sh4d0w/DevLens.git
+cd DevLens
+
+# Windows (PowerShell)
+.\scripts\doctor.ps1
+.\scripts\setup.ps1
+.\scripts\start.ps1
+```
+
+```bash
+# Linux / macOS (Bash)
+./scripts/doctor.sh
+./scripts/setup.sh
+./scripts/start.sh
+```
+
+### Manual Build & Startup
+
+```powershell
+# 1. Install exact frontend dependencies and build production bundle
 npm --prefix apps/web ci
 npm --prefix apps/web run build
 
-# 2. Run the local API + web server (PowerShell)
-$env:DEVLENS_ROOT = "C:\path\to\your\projects"   # optional: required only for local folder analysis
-cargo run -p devlens-api
+# 2. Start the backend (debug or --release)
+$env:DEVLENS_ROOT = "C:\path\to\your\projects"   # optional: required only for Local folder analysis
+cargo +stable-x86_64-pc-windows-gnu run --locked -p devlens-api
+# Or optimized release mode:
+cargo +stable-x86_64-pc-windows-gnu run --locked --release -p devlens-api
 ```
 
-Open **http://127.0.0.1:7878** in your browser.
+Open **http://127.0.0.1:7878** in your browser. Verify backend health at `GET http://127.0.0.1:7878/api/health`. Press `Ctrl+C` in the terminal to shut down cleanly.
+
+> For full platform instructions and common fixes (including `STATUS_DLL_INIT_FAILED` / `CARGO_TARGET_DIR`, `PermissionDenied`, port `7878`, and missing `gcc`), see [docs/INSTALLATION.md](docs/INSTALLATION.md) and [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md).
 
 ### Environment Variables
 
@@ -213,6 +238,7 @@ DevLens/
 
 | Area | Documents |
 |---|---|
+| **Installation & Troubleshooting** | [docs/INSTALLATION.md](docs/INSTALLATION.md), [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md) |
 | **Architecture & Internals** | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), [BRAIN.md](BRAIN.md) |
 | **Accuracy & Quality** | [docs/STATIC-ANALYSIS-ACCURACY-0.2.12.md](docs/STATIC-ANALYSIS-ACCURACY-0.2.12.md), [docs/QA.md](docs/QA.md) |
 | **Release Notes** | [CHANGELOG.md](CHANGELOG.md), [docs/PATCH-0.2.12.md](docs/PATCH-0.2.12.md), [docs/PATCH-0.2.11.md](docs/PATCH-0.2.11.md) |
